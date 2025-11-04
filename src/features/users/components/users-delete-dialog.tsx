@@ -27,6 +27,10 @@ export function UsersDeleteDialog({
 
     onOpenChange(false)
     showSubmittedData(currentRow, 'The following user has been deleted:')
+    
+    // 触发自定义事件，通知聊天页面删除对应的聊天记录
+    const event = new CustomEvent('userDeleted', { detail: { userId: currentRow.id } })
+    window.dispatchEvent(event)
   }
 
   return (
@@ -54,7 +58,7 @@ export function UsersDeleteDialog({
             <span className='font-bold'>
               {currentRow.role.toUpperCase()}
             </span>{' '}
-            from the system. This cannot be undone.
+            from the system, including their chat records. This cannot be undone.
           </p>
 
           <Label className='my-2'>

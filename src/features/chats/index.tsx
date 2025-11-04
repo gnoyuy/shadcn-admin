@@ -13,6 +13,7 @@ import {
   Send,
   Video,
   MessagesSquare,
+  Robot,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -38,22 +39,76 @@ export function Chats() {
   )
   const [createConversationDialogOpened, setCreateConversationDialog] =
     useState(false)
+  const [messageInput, setMessageInput] = useState('')
 
-  // Filtered data based on the search query
-  const filteredChatList = conversations.filter(({ fullName }) =>
+  // 从localStorage加载聊天数据，如果没有则使用初始数据
+  const loadConversations = () => {
+    const savedConversations = localStorage.getItem('conversations')
+    if (savedConversations) {
+      try {
+        return JSON.parse(savedConversations)
+      } catch (error) {
+        console.error('Failed to parse saved conversations:', error)
+      }
+    }
+    // 初始化对话数据，确保所有用户都有autoReply属性和消息都有read属性
+    return conversations.map(convo => ({
+      ...convo,
+      autoReply: convo.autoReply || false,
+      messages: convo.messages.map(msg => ({
+        ...msg,
+        read: msg.read || false
+      }))
+    }))
+  }
+  
+  const [initializedConversations, setInitializedConversations] = useState(loadConversations())
+  
+  // 保存聊天数据到localStorage
+  useEffect(() => {
+    localStorage.setItem('conversations', JSON.stringify(initializedConversations))
+  }, [initializedConversations])
+  
+  // 删除用户的聊天记录
+  const handleUserDelete = (userId: string) => {
+    setInitializedConversations(prev => prev.filter(convo => convo.id !== userId))
+    if (selectedUser?.id === userId) {
+      setSelectedUser(null)
+      setMobileSelectedUser(null)
+    }
+  }
+  
+  // 添加事件监听器，接收用户删除事件
+  useEffect(() => {
+    const handleUserDeletedEvent = (event: CustomEvent) => {
+      const { userId } = event.detail
+      handleUserDelete(userId)
+    }
+    
+    window.addEventListener('userDeleted', handleUserDeletedEvent)
+    
+    // 清理事件监听器
+    return () => {
+      window.removeEventListener('userDeleted', handleUserDeletedEvent)
+    }
+  }, [])
+
+  // 根据搜索查询过滤数据
+  const filteredChatList = initializedConversations.filter(({ fullName }) =>
     fullName.toLowerCase().includes(search.trim().toLowerCase())
   )
 
+  // 按日期分组消息
   const currentMessage = selectedUser?.messages.reduce(
     (acc: Record<string, Convo[]>, obj) => {
       const key = format(obj.timestamp, 'd MMM, yyyy')
 
-      // Create an array for the category if it doesn't exist
+      // 如果类别不存在，则创建一个数组
       if (!acc[key]) {
         acc[key] = []
       }
 
-      // Push the current object to the array
+      // 将当前对象推送到数组
       acc[key].push(obj)
 
       return acc
@@ -61,7 +116,8 @@ export function Chats() {
     {}
   )
 
-  const users = conversations.map(({ messages, ...user }) => user)
+  // 提取用户信息（不包含消息）
+  const users = initializedConversations.map(({ messages, ...user }) => user)
 
   return (
     <>
@@ -118,10 +174,13 @@ export function Chats() {
               {filteredChatList.map((chatUsr) => {
                 const { id, profile, username, messages, fullName } = chatUsr
                 const lastConvo = messages[0]
-                const lastMsg =
+                const lastMsg = 
                   lastConvo.sender === 'You'
                     ? `You: ${lastConvo.message}`
                     : lastConvo.message
+                const lastChatTime = format(lastConvo.timestamp, 'h:mm a')
+                // 计算未读消息数量
+                const unreadCount = messages.filter(msg => msg.sender !== 'You' && !msg.read).length
                 return (
                   <Fragment key={id}>
                     <button
@@ -132,22 +191,42 @@ export function Chats() {
                         selectedUser?.id === id && 'sm:bg-muted'
                       )}
                       onClick={() => {
-                        setSelectedUser(chatUsr)
-                        setMobileSelectedUser(chatUsr)
-                      }}
+                      // 将未读消息标记为已读
+                      const updatedUser = {
+                        ...chatUsr,
+                        messages: chatUsr.messages.map(msg => ({
+                          ...msg,
+                          read: true
+                        }))
+                      }
+                      setSelectedUser(updatedUser)
+                      setMobileSelectedUser(updatedUser)
+                    }}
                     >
-                      <div className='flex gap-2'>
+                      <div className='flex gap-2 flex-1'>
                         <Avatar>
                           <AvatarImage src={profile} alt={username} />
                           <AvatarFallback>{username}</AvatarFallback>
                         </Avatar>
-                        <div>
-                          <span className='col-start-2 row-span-2 font-medium'>
-                            {fullName}
-                          </span>
-                          <span className='text-muted-foreground group-hover:text-accent-foreground/90 col-start-2 row-span-2 row-start-2 line-clamp-2 text-ellipsis'>
-                            {lastMsg}
-                          </span>
+                        <div className='flex-1 min-w-0'>
+                          <div className='flex justify-between items-center'>
+                            <span className='font-medium truncate'>
+                              {fullName}
+                            </span>
+                            <span className='text-xs text-muted-foreground'>
+                              {lastChatTime}
+                            </span>
+                          </div>
+                          <div className='flex justify-between items-center mt-1'>
+                            <span className='text-muted-foreground group-hover:text-accent-foreground/90 line-clamp-2 text-ellipsis text-xs'>
+                              {lastMsg}
+                            </span>
+                            {unreadCount > 0 && (
+                              <span className='bg-primary text-primary-foreground text-xs px-2 py-0.5 rounded-full ml-2'>
+                                {unreadCount}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </button>
@@ -215,6 +294,28 @@ export function Chats() {
                   </Button>
                   <Button
                     size='icon'
+                    variant={selectedUser?.autoReply ? 'default' : 'ghost'}
+                    className='h-10 rounded-md sm:h-8 sm:w-4 lg:h-10 lg:w-6'
+                    onClick={() => {
+                      if (selectedUser) {
+                        const updatedUser = {
+                          ...selectedUser,
+                          autoReply: !selectedUser.autoReply
+                        }
+                        setSelectedUser(updatedUser)
+                      }
+                    }}
+                  >
+                    <Robot
+                      size={20}
+                      className={cn(
+                        'stroke-muted-foreground sm:size-5',
+                        selectedUser?.autoReply && 'stroke-primary'
+                      )}
+                    />
+                  </Button>
+                  <Button
+                    size='icon'
                     variant='ghost'
                     className='h-10 rounded-md sm:h-8 sm:w-4 lg:h-10 lg:w-6'
                   >
@@ -241,7 +342,28 @@ export function Chats() {
                                     : 'bg-muted self-start rounded-[16px_16px_16px_0]'
                                 )}
                               >
-                                {msg.message}{' '}
+                                {msg.type === 'image' ? (
+                                  <div className='relative'>
+                                    <img
+                                      src={msg.fileUrl}
+                                      alt={msg.message}
+                                      className='max-w-full max-h-64 rounded-md cursor-pointer hover:opacity-90 transition-opacity'
+                                      onClick={() => window.open(msg.fileUrl, '_blank')}
+                                    />
+                                    <span className='absolute bottom-1 right-1 bg-black/60 text-white text-xs px-1 py-0.5 rounded'>
+                                      {msg.message}
+                                    </span>
+                                  </div>
+                                ) : msg.type === 'file' ? (
+                                  <div className='flex items-center gap-2'>
+                                    <div className='bg-gray-200 dark:bg-gray-700 p-2 rounded-md'>
+                                      <Paperclip size={16} className='stroke-muted-foreground' />
+                                    </div>
+                                    <span>{msg.message}</span>
+                                  </div>
+                                ) : (
+                                  msg.message
+                                )}
                                 <span
                                   className={cn(
                                     'text-foreground/75 mt-1 block text-xs font-light italic',
@@ -259,7 +381,97 @@ export function Chats() {
                     </div>
                   </div>
                 </div>
-                <form className='flex w-full flex-none gap-2'>
+                <form className='flex w-full flex-none gap-2' onSubmit={(e) => {
+                  e.preventDefault()
+                  if (messageInput.trim() && selectedUser) {
+                    // 添加新消息到聊天记录
+                    const newMessage = {
+                      sender: 'You',
+                      message: messageInput.trim(),
+                      timestamp: new Date().toISOString()
+                    }
+                    const updatedUser = {
+                      ...selectedUser,
+                      messages: [newMessage, ...selectedUser.messages]
+                    }
+                    setSelectedUser(updatedUser)
+                    setMessageInput('')
+                    
+                    // 如果自动回复开启，调用API
+                    if (selectedUser.autoReply) {
+                      // 模拟API调用延迟
+                      setTimeout(async () => {
+                        try {
+                          // 这里应该替换为实际的OpenAI规范API调用
+                          const response = await fetch('https://api.openai.com/v1/chat/completions', {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              'Authorization': 'Bearer YOUR_API_KEY' // 注意：这里应该从环境变量获取
+                            },
+                            body: JSON.stringify({
+                              model: 'gpt-3.5-turbo',
+                              messages: [
+                                { role: 'system', content: 'You are a helpful assistant.' },
+                                { role: 'user', content: messageInput.trim() }
+                              ]
+                            })
+                          })
+                          
+                          const data = await response.json()
+                          const replyMessage = {
+                            sender: selectedUser.name,
+                            message: data.choices[0].message.content,
+                            timestamp: new Date().toISOString()
+                          }
+                          
+                          const updatedUserWithReply = {
+                            ...selectedUser,
+                            messages: [replyMessage, newMessage, ...selectedUser.messages]
+                          }
+                          setSelectedUser(updatedUserWithReply)
+                        } catch (error) {
+                          console.error('自动回复API调用失败:', error)
+                          const errorReply = {
+                            sender: selectedUser.name,
+                            message: '抱歉，我现在无法回复你的消息。',
+                            timestamp: new Date().toISOString()
+                          }
+                          const updatedUserWithError = {
+                            ...selectedUser,
+                            messages: [errorReply, newMessage, ...selectedUser.messages]
+                          }
+                          setSelectedUser(updatedUserWithError)
+                        }
+                      }, 1000)
+                    }
+                  }
+                }}>
+                  <input
+                    type='file'
+                    id='file-upload'
+                    className='hidden'
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      if (file && selectedUser) {
+                        // 处理文件上传
+                        const newMessage = {
+                          sender: 'You',
+                          message: file.name,
+                          timestamp: new Date().toISOString(),
+                          type: file.type.startsWith('image/') ? 'image' : 'file',
+                          fileUrl: URL.createObjectURL(file)
+                        }
+                        const updatedUser = {
+                          ...selectedUser,
+                          messages: [newMessage, ...selectedUser.messages]
+                        }
+                        setSelectedUser(updatedUser)
+                        // 重置文件输入
+                        e.target.value = ''
+                      }
+                    }}
+                  />
                   <div className='border-input bg-card focus-within:ring-ring flex flex-1 items-center gap-2 rounded-md border px-2 py-1 focus-within:ring-1 focus-within:outline-hidden lg:gap-4'>
                     <div className='space-x-1'>
                       <Button
@@ -286,6 +498,7 @@ export function Chats() {
                         type='button'
                         variant='ghost'
                         className='hidden h-8 rounded-md lg:inline-flex'
+                        onClick={() => document.getElementById('file-upload')?.click()}
                       >
                         <Paperclip
                           size={20}
@@ -299,17 +512,21 @@ export function Chats() {
                         type='text'
                         placeholder='Type your messages...'
                         className='h-8 w-full bg-inherit focus-visible:outline-hidden'
+                        value={messageInput}
+                        onChange={(e) => setMessageInput(e.target.value)}
                       />
                     </label>
                     <Button
                       variant='ghost'
                       size='icon'
                       className='hidden sm:inline-flex'
+                      type='submit'
+                      disabled={!messageInput.trim()}
                     >
                       <Send size={20} />
                     </Button>
                   </div>
-                  <Button className='h-full sm:hidden'>
+                  <Button className='h-full sm:hidden' type='submit' disabled={!messageInput.trim()}>
                     <Send size={18} /> Send
                   </Button>
                 </form>
